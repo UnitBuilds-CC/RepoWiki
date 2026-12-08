@@ -6,6 +6,10 @@ on:
     # branch the port deleted, so the fork recorded zero runs across its whole history.
     branches: [Rust, main]
   pull_request:
+  # Also the way to tell whether this fork can run Actions at all: a push to a fork whose workflow
+  # toggle has never been exercised records nothing, and the runs API cannot distinguish that from
+  # a trigger that did not match.
+  workflow_dispatch:
 
 permissions:
   contents: read
