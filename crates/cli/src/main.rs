@@ -12,6 +12,8 @@ use repowiki_graph::DependencyGraph;
 use repowiki_ingest::parse_git_url;
 use repowiki_scanner::scan_directory;
 
+mod mcp;
+
 #[derive(Parser)]
 #[command(name = "repowiki", version, about = "Generate wiki documentation for any codebase")]
 struct Cli {
@@ -94,6 +96,8 @@ enum Commands {
         #[command(subcommand)]
         action: ConfigAction,
     },
+    /// Serve the RepoWiki tools over MCP on stdio, for AI clients
+    Mcp,
 }
 
 #[derive(Clone, ValueEnum)]
@@ -156,6 +160,8 @@ async fn main() -> Result<()> {
             lang,
         } => cmd_chat(&path_or_url, model, lang, &term).await?,
         Commands::Config { action } => cmd_config(action)?,
+        // Nothing may reach stdout here: on this transport stdout is the JSON-RPC stream.
+        Commands::Mcp => mcp::serve().await?,
     }
 
     Ok(())
