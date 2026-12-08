@@ -25,7 +25,7 @@ The Python original works well, but it needs a Python runtime, pulls in `litellm
 | Install | `pip install` + Python runtime | **Single binary, no runtime** |
 | Dependencies | litellm, FastAPI, uvicorn, ... | **Zero runtime deps** |
 | LLM input | Raw source files (~10K tokens/module) | **Structured index summaries (~1.5K tokens/module)** |
-| Import resolution | 2 languages (Python, JS/TS) | **6 languages (Python, JS/TS, Go, Rust, Java, C/C++)** |
+| Import resolution | 2 languages (Python, JS/TS) | **5 languages (Python, JS/TS, Go, Rust, Java)** |
 | Binary size | N/A | **~15 MB static binary** |
 
 Same wiki output, same CLI interface, same three export formats — just faster, smaller, and cheaper to run.
@@ -76,7 +76,7 @@ RepoWiki respects `.gitignore` and `.repowikiignore` during scans. It also skips
 - **Cross-linked pages**: a backticked symbol or file path that matches another wiki page becomes a link to it, as a relative `.md` link in Markdown and as in-page navigation in the HTML export. Fenced code blocks stay untouched, and a name defined on several pages links to the first one.
 - **Symbol index**: a global index page collects every key symbol the analysis documents, grouped by kind and then by module, with each entry linking back to the module page that owns it. A project with no documented symbols skips the page.
 - **Incremental re-runs**: the output directory keeps a `.repowiki-state.json` mapping each page to the inputs that generated it, so re-scanning only regenerates pages whose source changed and deletes pages of removed modules. JSON and HTML exports skip the write entirely when nothing changed. Pass `--full` to force a full rebuild. Unchanged pages also skip the LLM call itself: analysis results sit in a content-keyed SQLite cache (`~/.repowiki/cache.db`), so a re-scan after a small edit costs no API calls for untouched modules.
-- **Import-aware ranking** — resolves Python, JS/TS, Go, Rust, Java, and C/C++ imports before ranking files, and skips minified/generated bundles so they don't burn LLM context.
+- **Import-aware ranking** — resolves Python, JS/TS, Go, Rust and Java imports before ranking files, and skips minified/generated bundles so they don't burn LLM context. C/C++ files are detected and counted, but their includes are not resolved into the graph yet.
 - **Honest coverage reporting** — when the scan can't take the whole repo, it says so: the overview page and the CLI both flag partial coverage (files kept vs. candidates, oversized and excluded paths), so a wiki never quietly claims to be complete.
 - **Three output formats** — a Markdown directory to commit, structured JSON, or a self-contained HTML file to share (diagrams included).
 - **Static site publishing**: `repowiki scan . --site` drops a docsify loader (`index.html` + `.nojekyll`) into the Markdown export, so the output directory can go straight onto GitHub Pages.
@@ -92,7 +92,22 @@ repowiki index .                   # pre-index without LLM (symbols, imports, ca
 repowiki chat .                    # multi-turn Q&A about the code, remembers the session
 repowiki map .                     # ranked repo map, zero LLM calls
 repowiki map . --format json       # prompt-ready ranked list for agents
+repowiki mcp                       # serve the tools over MCP on stdio, for AI clients
 repowiki scan . --site             # markdown export plus a GitHub Pages-ready loader
+```
+
+### AI clients (MCP)
+
+`repowiki mcp` speaks MCP over stdio and exposes six tools: `repowiki_map`, `repowiki_index`,
+`repowiki_scan`, `repowiki_chat`, `repowiki_status` and `repowiki_cache_clear`. `map` and `index` are
+deterministic and need no API key; `scan` and `chat` do.
+
+```json
+{
+  "mcpServers": {
+    "repowiki": { "command": "repowiki", "args": ["mcp"] }
+  }
+}
 ```
 
 ## Languages & Models

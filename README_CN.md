@@ -25,7 +25,7 @@ Python 原版已经很好用了，但它需要 Python 运行时、拉进 `litell
 | 安装 | `pip install` + Python 运行时 | **单个二进制，无运行时** |
 | 依赖 | litellm, FastAPI, uvicorn, ... | **零运行时依赖** |
 | LLM 输入 | 原始源码文件（~10K tokens/模块） | **结构化索引摘要（~1.5K tokens/模块）** |
-| import 解析 | 2 种语言（Python, JS/TS） | **6 种语言（Python, JS/TS, Go, Rust, Java, C/C++）** |
+| import 解析 | 2 种语言（Python, JS/TS） | **5 种语言（Python, JS/TS, Go, Rust, Java）** |
 | 二进制大小 | N/A | **~15 MB 静态二进制** |
 
 相同的 wiki 输出、相同的 CLI 接口、相同的三种导出格式——只是更快、更小、更省钱。
@@ -69,7 +69,7 @@ repowiki serve ./my-project
 - **页面交叉链接**：页面里反引号包住的符号名或文件路径，如果正好对应另一个 wiki 页面，就会自动变成指向那一页的链接（Markdown 里是相对 .md 链接，HTML 导出里是页内跳转）。围栏代码块原样保留；同一个名字被多个页面定义时，链到第一个页面。
 - **全局符号索引**：索引页汇总分析记录的所有关键符号，先按类别（class、function 等）分组，组内再按模块归类，每个符号都链回所属模块页；没有记录符号的项目不生成该页。
 - **增量重跑**：输出目录里的 `.repowiki-state.json` 记录每个页面由哪些输入生成，再次扫描只重新生成源码有变化的页面，并清理被删模块对应的页面；JSON 和 HTML 导出在内容没有变化时直接不写盘。加 `--full` 可强制全量重建。没变的页面连 LLM 调用都省掉：分析结果存在按内容寻址的 SQLite 缓存里（`~/.repowiki/cache.db`），小改之后重扫对没动的模块零 API 调用。
-- **import 感知排名** — 先解析 Python、JS/TS、Go、Rust、Java、C/C++ 的 import 再排名，并跳过 minified/生成式 bundle，避免浪费 LLM 上下文。
+- **import 感知排名** — 先解析 Python、JS/TS、Go、Rust、Java 的 import 再排名，并跳过 minified/生成式 bundle，避免浪费 LLM 上下文。C/C++ 文件会被识别和计数，但它们的 include 关系尚未进入依赖图。
 - **覆盖率如实标注** — 扫不下整个仓库时绝不装成扫完了：概览页和 CLI 都会明确标出部分覆盖（实际纳入 vs 候选文件数、超大文件与被排除目录），wiki 不会悄悄自称完整。
 - **三种导出格式** — 可直接提交的 Markdown 目录、结构化 JSON，或自包含、随手能分享的 HTML 单文件（含图表）。
 - **静态站点发布**：`repowiki scan . --site` 会在 Markdown 导出目录里生成 docsify 加载页（`index.html` 和 `.nojekyll`），把目录推到 GitHub Pages 上就是一个能直接浏览的文档站。
@@ -85,7 +85,22 @@ repowiki index .                   # 仅预索引，不调 LLM（符号、import
 repowiki chat .                    # 多轮追问的代码问答，本次会话有记忆
 repowiki map .                     # 按真实依赖排序的仓库地图，零 LLM 调用
 repowiki map . --format json       # 给 agent 用的可入 prompt 排序清单
+repowiki mcp                       # 通过 stdio 对外提供 MCP 工具，供 AI 客户端接入
 repowiki scan . --site             # 在 Markdown 导出基础上生成 GitHub Pages 加载页
+```
+
+### AI 客户端（MCP）
+
+`repowiki mcp` 通过 stdio 提供 MCP，暴露六个工具：`repowiki_map`、`repowiki_index`、`repowiki_scan`、
+`repowiki_chat`、`repowiki_status`、`repowiki_cache_clear`。其中 `map` 与 `index` 完全确定性、无需 API
+key；`scan` 与 `chat` 需要。
+
+```json
+{
+  "mcpServers": {
+    "repowiki": { "command": "repowiki", "args": ["mcp"] }
+  }
+}
 ```
 
 ## 语言与模型
