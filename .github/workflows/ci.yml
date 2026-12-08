@@ -57,6 +57,12 @@ jobs:
           # a JSON object and nothing else. stderr is deliberately left alone, so a panic shows up in the
           # log instead of vanishing behind the transport.
           [ "$(wc -l < mcp-out.jsonl)" -eq 3 ] || { echo "FAIL: expected 3 messages, got $(wc -l < mcp-out.jsonl)"; cat mcp-out.jsonl; exit 1; }
+          # Line count alone is not enough: a log line that displaced a reply, or arrived between two,
+          # still has to be caught. Every line on stdout must be a JSON-RPC frame and nothing else.
+          [ "$(grep -c '"jsonrpc":"2.0"' mcp-out.jsonl)" -eq "$(wc -l < mcp-out.jsonl)" ] || { echo "FAIL: stdout carries a non-protocol line"; cat mcp-out.jsonl; exit 1; }
+          while IFS= read -r l; do
+            case "$l" in '{"'*) ;; *) echo "FAIL: line does not start a JSON object: $l"; exit 1 ;; esac
+          done < mcp-out.jsonl
           grep -q '"protocolVersion":"2025-06-18"' mcp-out.jsonl || { echo "FAIL: initialize was not answered"; exit 1; }
           grep -q 'repowiki_map' mcp-out.jsonl || { echo "FAIL: tools/list returned no tools"; exit 1; }
           grep -q '"code":-32601' mcp-out.jsonl || { echo "FAIL: unknown method was not rejected"; exit 1; }

@@ -129,7 +129,12 @@ fn is_url(s: &str) -> bool {
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    tracing_subscriber::fmt::init();
+    // tracing's default writer is stdout, and on `repowiki mcp` stdout is the JSON-RPC transport:
+    // an INFO line from the cache or index stage lands between protocol messages and breaks the
+    // client's parser. Ten log sites exist in the library crates, so this is not hypothetical.
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .init();
     let cli = Cli::parse();
     let term = Term::stdout();
 
