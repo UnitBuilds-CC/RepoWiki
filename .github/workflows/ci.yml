@@ -2,35 +2,72 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # The Rust port lives on `Rust`. This file used to fire only on `main`, which is the Python
+    # branch the port deleted, so the fork recorded zero runs across its whole history.
+    branches: [Rust, main]
   pull_request:
-    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  lint-and-test:
+  build-and-test:
+    # Windows matters here independently of the OS: the paths the scanner returns are separators the
+    # import resolver has to cope with, and the UTF-8 truncation bug shipped on the released crate.
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python-version: ["3.10", "3.11", "3.12", "3.13", "3.14"]
 
     steps:
       - uses: actions/checkout@v6
 
-      - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v6
-        with:
-          python-version: ${{ matrix.python-version }}
+      - uses: dtolnay/rust-toolchain@stable
 
-      - name: Install dependencies
-        run: pip install -e ".[dev,web]"
+      - uses: Swatinem/rust-cache@v2
 
-      - name: Lint with ruff
-        run: ruff check .
+      - name: Build
+        run: cargo build --workspace
 
-      - name: Run tests
-        run: pytest tests/ -v
+      - name: Test
+        run: cargo test --workspace
+
+      # stdout *is* the MCP transport, so a stray println! breaks every AI client at once. This is the
+      # only gate that catches it: the Rust tests assert handler behaviour, not the purity of the stream.
+      - name: Assert the MCP server answers over stdio
+        shell: bash
+        run: |
+          printf '%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}' \
+            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            '{"jsonrpc":"2.0","id":3,"method":"bogus"}' > mcp-handshake.jsonl
+                    # cargo resolves the .exe suffix, so the same step runs on both runners.
+          cargo run -q --bin repowiki -- mcp < mcp-handshake.jsonl > mcp-out.jsonl
+          # 3 requests + 1 notification, and a notification expects no reply: exactly 3 lines, each one
+          # a JSON object and nothing else. stderr is deliberately left alone, so a panic shows up in the
+          # log instead of vanishing behind the transport.
+          [ "$(wc -l < mcp-out.jsonl)" -eq 3 ] || { echo "FAIL: expected 3 messages, got $(wc -l < mcp-out.jsonl)"; cat mcp-out.jsonl; exit 1; }
+          grep -q '"protocolVersion":"2025-06-18"' mcp-out.jsonl || { echo "FAIL: initialize was not answered"; exit 1; }
+          grep -q 'repowiki_map' mcp-out.jsonl || { echo "FAIL: tools/list returned no tools"; exit 1; }
+          grep -q '"code":-32601' mcp-out.jsonl || { echo "FAIL: unknown method was not rejected"; exit 1; }
+          echo "ok: repowiki mcp completed the handshake on a clean stdout"
+
+      # Advisory only. The workspace has 112 rustfmt hunks and 47 clippy warnings that predate this
+      # CI file, so gating on either would be red from the first run and teach nobody anything.
+      # Both become blocking once that debt is paid down in one dedicated commit.
+      - name: Formatting (advisory)
+        continue-on-error: true
+        run: cargo fmt --all -- --check
+
+      - name: Clippy (advisory)
+        continue-on-error: true
+        run: cargo clippy --workspace --all-targets
 
   frontend:
     runs-on: ubuntu-latest
@@ -52,39 +89,3 @@ jobs:
       - name: Build frontend
         working-directory: frontend
         run: npm run build
-
-  wheel:
-    # the published wheel must contain the built frontend, otherwise
-    # `repowiki serve` has no UI to show (regressed once at 0.4.0)
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v6
-
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Build frontend
-        working-directory: frontend
-        run: |
-          npm ci
-          npm run build
-
-      - name: Build wheel
-        run: |
-          pip install build
-          python -m build --wheel
-
-      - name: Check the wheel ships the web UI
-        run: |
-          pip install --no-deps --target /tmp/rw-wheel-check dist/*.whl
-          test -f /tmp/rw-wheel-check/repowiki/server/static/index.html

@@ -1,54 +1,37 @@
-name: Publish to PyPI
+name: Publish to crates.io
+
+# This file used to be "Publish to PyPI": pip install build, python -m build, a wheel check against
+# repowiki/server/static/index.html, then pypi.org. None of that can succeed now that the Python
+# codebase is gone, and nothing here could have published the crate that is actually on crates.io.
 
 on:
   release:
     types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   publish:
     runs-on: ubuntu-latest
-    environment: pypi
-    permissions:
-      id-token: write
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
 
     steps:
       - uses: actions/checkout@v6
 
-      - name: Set up Python
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
+      - uses: Swatinem/rust-cache@v2
 
-      - name: Install build tools
-        run: pip install build
+      - name: Test before publishing
+        run: cargo test --workspace
 
-      - name: Build frontend
-        working-directory: frontend
-        run: |
-          npm ci
-          npm run build
+      # --workspace walks the 13 crates in dependency order and skips any version already on the
+      # registry, so re-running after a partial publish resumes rather than failing on the first crate.
+      - name: Verify the crates package cleanly
+        run: cargo publish --workspace --dry-run
 
-      - name: Build package
-        run: python -m build
-
-      - name: Verify the wheel ships the web UI
-        run: |
-          pip install --no-deps --target /tmp/rw-wheel-check dist/*.whl
-          test -f /tmp/rw-wheel-check/repowiki/server/static/index.html
-          python - <<'PY'
-          import glob, zipfile
-          from collections import Counter
-          names = zipfile.ZipFile(glob.glob("dist/*.whl")[0]).namelist()
-          dupes = [n for n, c in Counter(names).items() if c > 1]
-          assert not dupes, f"duplicate wheel entries: {dupes[:5]}"
-          PY
-
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+      - name: Publish
+        run: cargo publish --workspace
